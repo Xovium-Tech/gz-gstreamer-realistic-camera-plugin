@@ -2,6 +2,11 @@ add_executable(stream_config_tests ConfigTests.cc)
 target_link_libraries(stream_config_tests PRIVATE gst_plane_camera_core)
 add_test(NAME core_config COMMAND stream_config_tests)
 
+add_executable(camera_effects_tests CameraEffectsTests.cc)
+target_include_directories(camera_effects_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(camera_effects_tests PRIVATE gst_plane_camera_core opencv_core opencv_imgproc)
+add_test(NAME core_effects COMMAND camera_effects_tests)
+
 add_executable(stream_pipeline_tests PipelineTests.cc)
 target_link_libraries(stream_pipeline_tests PRIVATE gst_plane_camera_core)
 add_test(NAME core_pipeline COMMAND stream_pipeline_tests)
