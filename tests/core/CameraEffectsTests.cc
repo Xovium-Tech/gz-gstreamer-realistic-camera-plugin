@@ -107,4 +107,76 @@ int main()
   double minimum = 0;
   cv::minMaxLoc(instant.reshape(1), &minimum);
   CHECK(minimum >= 40); // no black wedges at the image edges
+
+  fx.shakePx = fx.vibrationPx = 0;
+  fx.rainDrops = 32;
+  fx.rainRadiusMm = 0.45;
+  const auto rain = Apply(cfg, chart, {1s});
+  const int wet = ChangedPixels(chart, rain);
+  CHECK(wet > 500 && wet < chart.rows * chart.cols * 0.9);
+  // Refraction cannot create a highlight if there is no incident light.
+  cv::Mat black = cv::Mat::zeros(chart.size(), chart.type());
+  CHECK(!ChangedPixels(black, Apply(cfg, black, {1s})));
+  fx.apertureMm = 0.45;
+  const auto stoppedDown = Apply(cfg, chart, {1s});
+  CHECK(ChangedPixels(chart, stoppedDown) < wet);
+  fx.apertureMm = 1.4;
+  // Gravity projected perpendicular to the window cannot drive runoff.
+  const auto runoff = [&](double right, double down, bool skip) {
+    CameraEffects window(cfg);
+    auto result = chart.clone();
+    window.Apply(result, {0s});
+    for (int tick = skip ? 60 : 1; tick <= 60; ++tick) {
+      chart.copyTo(result);
+      Capture pose{std::chrono::nanoseconds(tick*1000000000LL/60)};
+      pose.gravityRight = right;
+      pose.gravityDown = down;
+      window.Apply(result, pose);
+    }
+    return result;
+  };
+  const auto vertical = runoff(0, 9.81, true);
+  CHECK(ChangedPixels(rain, vertical) > 300);
+  CHECK(ChangedPixels(vertical, runoff(9.81, 0, true)) > 300);
+  CHECK(!ChangedPixels(vertical, runoff(0, 9.81, false)));
+  CHECK(!ChangedPixels(rain, runoff(0, 0, true)));
+  fx.rainDrops = 0;
+  fx.rainRateMmH = 25;
+  const auto impacts = [&](double speed) {
+    CameraEffects window(cfg);
+    auto result = chart.clone();
+    window.Apply(result, {0s});
+    Capture sample{1s};
+    sample.closingSpeed = speed;
+    window.Apply(result, sample);
+    return result;
+  };
+  CHECK(!ChangedPixels(chart, impacts(-5)));
+  CHECK(!ChangedPixels(chart, impacts(0)));
+  CHECK(ChangedPixels(chart, impacts(10)) > 300);
+  fx.rainDrops = 32;
+  fx.rainRateMmH = 0;
+  cfg.cameraName = "another_camera";
+  CHECK(ChangedPixels(rain, Apply(cfg, chart, {1s})) > 500);
+  fx.seed = 7;
+  const auto seeded = Apply(cfg, chart, {1s});
+  cfg.cameraName = "original";
+  CHECK(!ChangedPixels(seeded, Apply(cfg, chart, {1s})));
+  fx.seed = 8;
+  CHECK(ChangedPixels(seeded, Apply(cfg, chart, {1s})) > 500);
+
+  // Skip forward, resize to a tiny odd image, rewind, then revisit the same
+  // instant. A fresh worker must also produce exactly the same bytes.
+  fx.shakePx = fx.vibrationPx = 2;
+  fx.blurSigmaPx = 0.8;
+  CameraEffects effects(cfg);
+  auto first = chart.clone(), again = chart.clone();
+  effects.Apply(first, {1s});
+  cv::Mat tiny(3, 5, CV_8UC3, cv::Scalar::all(123));
+  effects.Apply(tiny, {3000s});
+  effects.Apply(again, {1s});
+  CHECK(!ChangedPixels(first, again));
+  CHECK(!ChangedPixels(first, Apply(cfg, chart, {1s})));
+  std::cout << "PASS: optical blur, exposure, rolling readout, shake, vibration, "
+               "wet lens, isolation, replay and bypass\n";
 }
