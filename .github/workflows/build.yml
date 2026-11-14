@@ -1,7 +1,12 @@
 name: Build and smoke test
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   core:
@@ -11,7 +16,7 @@ jobs:
       - name: Install simulator-independent dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly
+          sudo apt-get install -y cmake ninja-build pkg-config libopencv-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly
       - name: Build and test without any Gazebo packages
         run: |
           cmake -S . -B build-core -G Ninja -DGST_PLANE_CAMERA_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +42,7 @@ jobs:
           curl -fsSL https://packages.osrfoundation.org/gazebo.gpg -o /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg
           echo 'deb [signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] https://packages.osrfoundation.org/gazebo/ubuntu-stable noble main' > /etc/apt/sources.list.d/gazebo-stable.list
           apt-get update
-          apt-get install -y gz-${{ matrix.distro }} libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly libegl1-mesa-dev libgl1-mesa-dri
+          apt-get install -y gz-${{ matrix.distro }} libopencv-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly libegl1-mesa-dev libgl1-mesa-dri
       - uses: actions/checkout@v4
       - name: Configure, compile, and verify dependencies
         shell: bash
