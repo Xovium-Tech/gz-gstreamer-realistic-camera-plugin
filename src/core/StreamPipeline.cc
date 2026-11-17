@@ -31,6 +31,7 @@
 
 
 #include "gst_plane_camera/core/StreamPipeline.hh"
+#include "CameraEffects.hh"
 
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
@@ -43,6 +44,7 @@
 #include <iostream>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -151,17 +153,22 @@ struct StreamPipeline::Impl
   explicit Impl(const StreamConfig &requested) : config(requested)
   {
     NormalizeConfig(config, config.cameraName);
+    if (config.effects.enabled)
+      effects.emplace(config);
     static std::once_flag init;
     std::call_once(init, [] { gst_init(nullptr, nullptr); });
     worker = std::thread([this] { Run(); });
   }
 
   StreamConfig config;
+  std::optional<CameraEffects> effects;
+  bool effectErrorReported{false};
   std::mutex frameMutex;
   std::condition_variable frameCv;
   GstBuffer *pending{nullptr};
   unsigned int pendingWidth{0};
   unsigned int pendingHeight{0};
+  Capture pendingCapture;
   bool stopping{false};
   std::mutex stopMutex;
   std::thread worker;
@@ -198,8 +205,8 @@ struct StreamPipeline::Impl
     if (frame.size < bytes)
       return false;
 
-    // The only copy after Gazebo Camera::Copy: the owned GstBuffer is passed
-    // straight through the pending slot and transferred to appsrc by the worker.
+    // The render thread makes one copy after Gazebo Camera::Copy. The worker
+    // filters the owned GstBuffer before transferring it to appsrc.
     // No rendering buffer or adapter-owned image is referenced asynchronously.
     GstBuffer *buffer = gst_buffer_new_allocate(nullptr, bytes, nullptr);
     if (!buffer)
@@ -236,6 +243,7 @@ struct StreamPipeline::Impl
       pending = buffer;
       pendingWidth = frame.width;
       pendingHeight = frame.height;
+      pendingCapture = frame.capture;
       ++stats.acceptedFrames;
     }
     frameCv.notify_one();
@@ -259,12 +267,34 @@ struct StreamPipeline::Impl
       worker.join();
   }
 
+  bool ApplyEffects(GstBuffer *buffer, const Capture &capture)
+  {
+    if (!effects)
+      return true;
+    GstMapInfo map = GST_MAP_INFO_INIT;
+    if (!gst_buffer_map(buffer, &map, GST_MAP_READWRITE))
+      return false;
+    bool ok = true;
+    try {
+      effects->Apply(cv::Mat(height, width, CV_8UC3, map.data), capture);
+    } catch (const std::exception &error) {
+      if (!effectErrorReported)
+        std::cerr << "GstRealisticCameraSystem: dropping frame for [" << config.cameraName
+                  << "], effects failed: " << error.what() << '\n';
+      effectErrorReported = true;
+      ok = false;
+    }
+    gst_buffer_unmap(buffer, &map);
+    return ok;
+  }
+
   void Run()
   {
     for (;;) {
       GstBuffer *buffer = nullptr;
       unsigned int frameWidth = 0;
       unsigned int frameHeight = 0;
+      Capture capture;
       {
         std::unique_lock<std::mutex> lock(frameMutex);
         // Bus errors are consumed even while the simulator is paused or a
@@ -276,6 +306,7 @@ struct StreamPipeline::Impl
         buffer = std::exchange(pending, nullptr);
         frameWidth = pendingWidth;
         frameHeight = pendingHeight;
+        capture = pendingCapture;
       }
       std::lock_guard<std::mutex> lock(pipelineMutex);
       PollBus();
@@ -283,6 +314,12 @@ struct StreamPipeline::Impl
         continue;
       if (!StartPipeline(frameWidth, frameHeight)) {
         gst_buffer_unref(buffer);
+        continue;
+      }
+      if (!ApplyEffects(buffer, capture)) {
+        gst_buffer_unref(buffer);
+        std::lock_guard<std::mutex> statsLock(statsMutex);
+        ++stats.droppedFrames;
         continue;
       }
       const GstFlowReturn result = gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
@@ -294,12 +331,12 @@ struct StreamPipeline::Impl
         }
         if (!firstFrameReported) {
           // One stdio write keeps markers intact across camera worker threads.
-          std::fprintf(stderr, "[GstPlaneCameraSystem] APP_SRC_FIRST_FRAME [%s]\n",
+          std::fprintf(stderr, "[GstRealisticCameraSystem] APP_SRC_FIRST_FRAME [%s]\n",
                        config.cameraName.c_str());
           firstFrameReported = true;
         }
       } else if (result != GST_FLOW_FLUSHING) {
-        std::cerr << "GstPlaneCameraSystem: appsrc push failed for ["
+        std::cerr << "GstRealisticCameraSystem: appsrc push failed for ["
                   << config.cameraName << "]: " << result << std::endl;
         HandleFailure(usingNvenc);
       }
@@ -330,7 +367,7 @@ struct StreamPipeline::Impl
         std::lock_guard<std::mutex> lock(statsMutex);
         stats.nvencDisabled = true;
       }
-      std::cerr << "GstPlaneCameraSystem: nvh264enc unavailable or failed for ["
+      std::cerr << "GstRealisticCameraSystem: nvh264enc unavailable or failed for ["
                 << config.cameraName << "], falling back to x264" << std::endl;
     }
     if (BuildPipeline(frameWidth, frameHeight, false))
@@ -357,7 +394,7 @@ struct StreamPipeline::Impl
 	if (!pipeline || !source || !queue || !converter || !capsFilter
 	    || !encoder || !payloader || !sink) {
 		if (!_useNvenc) {
-			std::cerr << "GstPlaneCameraSystem: failed to create GStreamer elements for ["
+			std::cerr << "GstRealisticCameraSystem: failed to create GStreamer elements for ["
 			      << config.cameraName << "]" << std::endl;
 		}
 
@@ -390,7 +427,7 @@ struct StreamPipeline::Impl
 		nullptr);
 
 	if (!sourceCaps || !encoderCaps) {
-		std::cerr << "GstPlaneCameraSystem: failed to create video caps for ["
+		std::cerr << "GstRealisticCameraSystem: failed to create video caps for ["
 		      << config.cameraName << "]" << std::endl;
 		if (sourceCaps) { gst_caps_unref(sourceCaps); }
 		if (encoderCaps) { gst_caps_unref(encoderCaps); }
@@ -480,7 +517,7 @@ struct StreamPipeline::Impl
 	if (!gst_element_link_many(source, queue, converter, capsFilter, encoder,
 		payloader, sink, nullptr)) {
 		if (!_useNvenc) {
-			std::cerr << "GstPlaneCameraSystem: failed to link GStreamer pipeline for ["
+			std::cerr << "GstRealisticCameraSystem: failed to link GStreamer pipeline for ["
 			      << config.cameraName << "]" << std::endl;
 		}
 		gst_element_set_state(pipeline, GST_STATE_NULL);
@@ -490,7 +527,7 @@ struct StreamPipeline::Impl
 
 	if (gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
 		if (!_useNvenc) {
-			std::cerr << "GstPlaneCameraSystem: failed to start GStreamer pipeline for ["
+			std::cerr << "GstRealisticCameraSystem: failed to start GStreamer pipeline for ["
 			      << config.cameraName << "]" << std::endl;
 		}
 		gst_element_set_state(pipeline, GST_STATE_NULL);
@@ -513,10 +550,11 @@ struct StreamPipeline::Impl
     stats.running = true;
     stats.usingNvenc = _useNvenc;
   }
-  std::cerr << "[GstPlaneCameraSystem] STREAMING [" << config.cameraName << "] "
-		  << _width << 'x' << _height << " @ " << config.rate << " FPS -> "
-		  << config.udpHost << ':' << config.udpPort << " using "
-		  << (_useNvenc ? "nvh264enc" : "x264") << std::endl;
+  std::fprintf(stderr,
+      "[GstRealisticCameraSystem] STREAMING [%s] %ux%u @ %u FPS -> %s:%d using %s "
+      "(effects %s, rain drops %d)\n", config.cameraName.c_str(), _width, _height,
+      config.rate, config.udpHost.c_str(), config.udpPort, _useNvenc ? "nvh264enc" : "x264",
+      effects ? "on" : "off", effects ? config.effects.rainDrops : 0);
 	return true;
 }
 
@@ -545,7 +583,7 @@ struct StreamPipeline::Impl
   {
     if (disableNvenc && usingNvenc) {
       nvencFailed = true;
-      std::cerr << "GstPlaneCameraSystem: disabling NVENC for ["
+      std::cerr << "GstRealisticCameraSystem: disabling NVENC for ["
                 << config.cameraName << "] after a runtime encoder failure" << std::endl;
     }
     StopPipeline();
@@ -563,7 +601,7 @@ struct StreamPipeline::Impl
     while (GstMessage *message = gst_bus_pop_filtered(bus,
         static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_WARNING | GST_MESSAGE_EOS))) {
       if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS) {
-        std::cerr << "GstPlaneCameraSystem: EOS [" << config.cameraName << "]" << std::endl;
+        std::cerr << "GstRealisticCameraSystem: EOS [" << config.cameraName << "]" << std::endl;
         fatal = true;
       } else {
         GError *error = nullptr;
@@ -574,7 +612,7 @@ struct StreamPipeline::Impl
         } else {
           gst_message_parse_warning(message, &error, &debug);
         }
-        std::cerr << "GstPlaneCameraSystem GStreamer "
+        std::cerr << "GstRealisticCameraSystem GStreamer "
                   << (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR ? "error" : "warning")
                   << " [" << config.cameraName << "]: "
                   << (error ? error->message : "unknown") << std::endl;

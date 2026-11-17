@@ -195,6 +195,9 @@ int main(int argc, char **argv)
     }
     gst_object_unref(factory);
     config.useCuda = true;
+    // 64x48 is below the minimum width and height on some NVENC devices.
+    pixels.resize(640 * 360 * 3);
+    frame = FrameView{pixels.data(), pixels.size(), 640, 360, 3, PixelFormat::RGB8, {}};
     StreamPipeline stream(config);
     for (int i = 0; i < 40; ++i) {
       stream.SubmitFrame(frame);
@@ -209,6 +212,7 @@ int main(int argc, char **argv)
     return 0;
   }
 
+  config.effects.enabled = false;
   StreamPipeline stream(config);
   FrameView invalid = frame;
   invalid.data = nullptr;
