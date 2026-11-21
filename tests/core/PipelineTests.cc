@@ -316,6 +316,9 @@ int main(int argc, char **argv)
   secondConfig.udpPort = 15602;
   secondConfig.rate = 30;
   secondConfig.bitrateKbps = 2048;
+  secondConfig.effects.enabled = true;
+  secondConfig.effects.rainDrops = 25;
+  secondConfig.effects.rainRadiusMm = 0.5;
   StreamPipeline independent(secondConfig);
   CHECK(independent.SubmitFrame(frame));
   CHECK(Wait([&] { return independent.Stats().pushedFrames == 1; }));
@@ -327,6 +330,30 @@ int main(int argc, char **argv)
     g_object_get(sink.get(), "port", &port, nullptr);
     g_object_get(encoder.get(), "bitrate", &bitrate, nullptr);
     CHECK(port == 15602 && bitrate == 2048);
+    auto source = Find(pipeline.get(), "appsrc");
+    Probe probe(source.get());
+    auto pattern = pixels;
+    for (std::size_t i = 0; i < pattern.size(); ++i)
+      pattern[i] = (i / 12) % 2 ? 200 : 20;
+    auto original = pattern;
+    FrameView wet = frame;
+    wet.data = pattern.data();
+    wet.timestamp = 7s;
+    wet.capture.simTime = 31s;
+    CHECK(independent.SubmitFrame(wet));
+    CHECK(Wait([&] { return probe.Count() && probe.Last().pts == 7 * GST_SECOND; }));
+    const auto sample = probe.Last();
+    CHECK(sample.bytes != original && sample.stride == 64 * 3);
+    CHECK(pattern == original);
+    wet.timestamp = 8s;
+    CHECK(independent.SubmitFrame(wet));
+    CHECK(Wait([&] { return probe.Last().pts == 8 * GST_SECOND; }));
+    CHECK(sample.bytes == probe.Last().bytes);
+    wet.capture.simTime = 32s;
+    wet.timestamp = 9s;
+    CHECK(independent.SubmitFrame(wet));
+    CHECK(Wait([&] { return probe.Last().pts == 9 * GST_SECOND; }));
+    CHECK(sample.bytes != probe.Last().bytes);
   }
 
   for (bool eos : {true, false}) {
