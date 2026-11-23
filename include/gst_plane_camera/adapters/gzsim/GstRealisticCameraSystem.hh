@@ -34,6 +34,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -41,6 +42,7 @@
 #include <vector>
 
 #include <gz/common/Event.hh>
+#include <gz/math/Quaternion.hh>
 #include <gz/rendering/Camera.hh>
 #include <gz/rendering/Image.hh>
 #include <gz/rendering/Scene.hh>
@@ -58,14 +60,14 @@
 namespace custom
 {
 
-class GstPlaneCameraSystem :
+class GstRealisticCameraSystem :
     public gz::sim::System,
     public gz::sim::ISystemConfigure,
     public gz::sim::ISystemPostUpdate
 {
 public:
-    GstPlaneCameraSystem();
-    ~GstPlaneCameraSystem() override;
+    GstRealisticCameraSystem();
+    ~GstRealisticCameraSystem() override;
 
     void Configure(const gz::sim::Entity &_entity,
                const std::shared_ptr<const sdf::Element> &_sdf,
@@ -88,8 +90,17 @@ private:
         std::chrono::steady_clock::duration nextFrameTime{};
         std::chrono::steady_clock::duration lastSimTime{};
         bool scheduleInitialized{false};
-        std::atomic<bool> frameRequested{false};
+        // A single atomic publishes the request and its timestamp together.
+        static constexpr auto NoFrame = std::numeric_limits<std::int64_t>::min();
+        std::atomic<std::int64_t> requestNs{NoFrame};
         std::atomic<bool> removed{false};
+
+        // Owned by the render callback only.
+        std::chrono::nanoseconds captureTime{};
+        std::chrono::nanoseconds previousTime{};
+        gz::math::Quaterniond previousRotation;
+        gz::math::Vector3d previousPosition;
+        bool havePose{false};
 
         bool formatWarningReported{false};
         bool renderCallReported{false};
@@ -115,11 +126,12 @@ private:
 
     struct CallbackState {
         std::mutex mutex;
-        GstPlaneCameraSystem *owner{nullptr};
+        GstRealisticCameraSystem *owner{nullptr};
     };
     std::shared_ptr<CallbackState> _callbacks;
 
     gz::sim::EventManager *_eventManager{nullptr};
+    gz::math::Vector3d _gravity{0, 0, -9.81};
     gz::rendering::ScenePtr _scene;
 
     std::mutex _streamsMutex;

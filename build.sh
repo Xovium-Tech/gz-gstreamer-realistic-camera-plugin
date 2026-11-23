@@ -20,5 +20,5 @@ cmake -S "$PLUGIN_ROOT" -B "$BUILD_DIR" \
     -DCMAKE_BUILD_TYPE=Release
 cmake --build "$BUILD_DIR" --parallel "$JOBS"
 
-printf '\nBuilt: %s/libGstPlaneCameraSystem.so\n\n' "$BUILD_DIR"
+printf '\nBuilt: %s/libGstRealisticCameraSystem.so\n\n' "$BUILD_DIR"
 printf 'export GZ_SIM_SYSTEM_PLUGIN_PATH=%q"${GZ_SIM_SYSTEM_PLUGIN_PATH:+:$GZ_SIM_SYSTEM_PLUGIN_PATH}"\n' "$BUILD_DIR"

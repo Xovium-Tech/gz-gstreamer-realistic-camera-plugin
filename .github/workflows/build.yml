@@ -55,7 +55,7 @@ jobs:
         run: ctest --test-dir build-${{ matrix.distro }} --output-on-failure -R plugin.runtime
       - name: Install to a staging prefix
         shell: bash
-        run: cmake --install build-${{ matrix.distro }} --prefix "$RUNNER_TEMP/gst-plane-camera"
+        run: cmake --install build-${{ matrix.distro }} --prefix "$RUNNER_TEMP/gst-realistic-camera"
       - name: Verify the minimal source release builds
         shell: bash
         run: |
@@ -66,7 +66,7 @@ jobs:
             test ! -e "$archive_dir/$excluded"
           done
           JOBS=2 "$archive_dir/build.sh" ${{ matrix.distro }}
-          test -s "$archive_dir/build-${{ matrix.distro }}/libGstPlaneCameraSystem.so"
+          test -s "$archive_dir/build-${{ matrix.distro }}/libGstRealisticCameraSystem.so"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

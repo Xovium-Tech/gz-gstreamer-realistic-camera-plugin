@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-distro=${1:?Usage: check_linkage.sh harmonic|jetty path/to/libGstPlaneCameraSystem.so}
+distro=${1:?Usage: check_linkage.sh harmonic|jetty path/to/libGstRealisticCameraSystem.so}
 library=${2:?Missing plugin library}
 case "$distro" in
   harmonic) sim_major=8; plugin_major=2 ;;

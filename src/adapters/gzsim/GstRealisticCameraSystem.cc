@@ -30,9 +30,10 @@
  ****************************************************************************/
 
 
-#include "gst_plane_camera/adapters/gzsim/GstPlaneCameraSystem.hh"
+#include "gst_plane_camera/adapters/gzsim/GstRealisticCameraSystem.hh"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <iostream>
@@ -48,6 +49,7 @@
 #include <sdf/Element.hh>
 #include <gz/sim/EventManager.hh>
 #include <gz/sim/components/Camera.hh>
+#include <gz/sim/components/Gravity.hh>
 #include <gz/sim/components/Name.hh>
 #include <gz/sim/components/World.hh>
 #include <gz/sim/rendering/Events.hh>
@@ -62,7 +64,9 @@ namespace
 {
 bool IsGstConfigPlugin(const sdf::Plugin &_plugin)
 {
-    return _plugin.Name() == "custom::GstPlaneCameraSystem"
+    return _plugin.Name() == "custom::GstRealisticCameraSystem"
+           || _plugin.Filename().find("GstRealisticCameraSystem") != std::string::npos
+           || _plugin.Name() == "custom::GstPlaneCameraSystem"
            || _plugin.Filename().find("GstPlaneCameraSystem") != std::string::npos;
 }
 
@@ -72,10 +76,17 @@ bool PluginValue(const sdf::Plugin &_plugin, const std::string &_name, T &_value
     for (const auto &elem : _plugin.Contents()) {
         if (elem && elem->GetName() == _name) {
             try {
-                _value = elem->Get<T>();
+                sdf::Errors errors;
+                auto result = elem->Get<T>(errors, "", _value);
+                if (!result.second || !errors.empty()) {
+                    gzwarn << "GstRealisticCameraSystem: invalid <" << _name
+                           << ">, keeping default" << std::endl;
+                    return false;
+                }
+                _value = result.first;
                 return true;
             } catch (const std::exception &e) {
-                gzwarn << "GstPlaneCameraSystem: invalid <" << _name
+                gzwarn << "GstRealisticCameraSystem: invalid <" << _name
                        << "> value: " << e.what() << std::endl;
                 return false;
             }
@@ -103,14 +114,14 @@ bool NameMatches(const std::string &_actual, const std::string &_wanted)
 } // namespace
 
 //////////////////////////////////////////////////
-GstPlaneCameraSystem::GstPlaneCameraSystem()
+GstRealisticCameraSystem::GstRealisticCameraSystem()
     : _callbacks(std::make_shared<CallbackState>())
 {
     _callbacks->owner = this;
 }
 
 //////////////////////////////////////////////////
-GstPlaneCameraSystem::~GstPlaneCameraSystem()
+GstRealisticCameraSystem::~GstRealisticCameraSystem()
 {
     _shuttingDown.store(true, std::memory_order_release);
 
@@ -137,7 +148,7 @@ GstPlaneCameraSystem::~GstPlaneCameraSystem()
 
     for (auto &stream : streams) {
         stream->removed.store(true, std::memory_order_release);
-        stream->frameRequested.store(false, std::memory_order_release);
+        stream->requestNs.store(StreamState::NoFrame, std::memory_order_release);
         stream->camera.reset();
         stream->pipeline->Stop();
     }
@@ -146,7 +157,7 @@ GstPlaneCameraSystem::~GstPlaneCameraSystem()
 }
 
 //////////////////////////////////////////////////
-void GstPlaneCameraSystem::Configure(const gz::sim::Entity &_entity,
+void GstRealisticCameraSystem::Configure(const gz::sim::Entity &_entity,
                 const std::shared_ptr<const sdf::Element> &,
                 gz::sim::EntityComponentManager &_ecm,
                 gz::sim::EventManager &_eventMgr)
@@ -156,6 +167,8 @@ void GstPlaneCameraSystem::Configure(const gz::sim::Entity &_entity,
     }
 
     _eventManager = &_eventMgr;
+    if (const auto *gravity = _ecm.Component<gz::sim::components::Gravity>(_entity))
+        _gravity = gravity->Data();
     _activeWorldInstance = true;
 
     const auto callbacks = _callbacks;
@@ -168,12 +181,12 @@ void GstPlaneCameraSystem::Configure(const gz::sim::Entity &_entity,
         if (callbacks->owner) { callbacks->owner->OnRenderTeardown(); }
     });
 
-    std::cerr << "[GstPlaneCameraSystem] active WORLD direct-rendering-camera streamer loaded; "
+    std::cerr << "[GstRealisticCameraSystem] active WORLD direct-rendering-camera streamer loaded; "
              "waiting for camera entities" << std::endl;
 }
 
 //////////////////////////////////////////////////
-bool GstPlaneCameraSystem::ParseStreamConfig(const sdf::Sensor &_sensor,
+bool GstRealisticCameraSystem::ParseStreamConfig(const sdf::Sensor &_sensor,
                                             gst_plane_camera::StreamConfig &_config) const
 {
     const sdf::Plugin *gstPlugin = nullptr;
@@ -192,12 +205,28 @@ bool GstPlaneCameraSystem::ParseStreamConfig(const sdf::Sensor &_sensor,
     PluginValue(*gstPlugin, "bitrate_kbps", _config.bitrateKbps);
     PluginValue(*gstPlugin, "x264_speed_preset", _config.x264SpeedPreset);
     PluginValue(*gstPlugin, "use_cuda", _config.useCuda);
+    auto &fx = _config.effects;
+    PluginValue(*gstPlugin, "effects_enabled", fx.enabled);
+    PluginValue(*gstPlugin, "blur_sigma_px", fx.blurSigmaPx);
+    PluginValue(*gstPlugin, "exposure_ms", fx.exposureMs);
+    PluginValue(*gstPlugin, "rolling_shutter_ms", fx.rollingShutterMs);
+    PluginValue(*gstPlugin, "shake_px", fx.shakePx);
+    PluginValue(*gstPlugin, "shake_hz", fx.shakeHz);
+    PluginValue(*gstPlugin, "vibration_px", fx.vibrationPx);
+    PluginValue(*gstPlugin, "vibration_hz", fx.vibrationHz);
+    PluginValue(*gstPlugin, "rain_drops", fx.rainDrops);
+    PluginValue(*gstPlugin, "rain_rate_mm_h", fx.rainRateMmH);
+    PluginValue(*gstPlugin, "rain_radius_mm", fx.rainRadiusMm);
+    PluginValue(*gstPlugin, "slide_radius_mm", fx.slideRadiusMm);
+    PluginValue(*gstPlugin, "cover_distance_mm", fx.coverDistanceMm);
+    PluginValue(*gstPlugin, "aperture_mm", fx.apertureMm);
+    PluginValue(*gstPlugin, "effect_seed", fx.seed);
     gst_plane_camera::NormalizeConfig(_config, _sensor.Name());
     return true;
 }
 
 //////////////////////////////////////////////////
-void GstPlaneCameraSystem::DiscoverStreams(const gz::sim::EntityComponentManager &_ecm)
+void GstRealisticCameraSystem::DiscoverStreams(const gz::sim::EntityComponentManager &_ecm)
 {
     _ecm.Each<gz::sim::components::Camera, gz::sim::components::Name>(
         [this](const gz::sim::Entity &_entity,
@@ -229,7 +258,7 @@ void GstPlaneCameraSystem::DiscoverStreams(const gz::sim::EntityComponentManager
 
                 for (const auto &existing : _streams) {
                     if (existing->config.udpPort == stream->config.udpPort && existing->config.udpHost == stream->config.udpHost) {
-                        gzwarn << "GstPlaneCameraSystem: cameras [" << existing->config.cameraName
+                        gzwarn << "GstRealisticCameraSystem: cameras [" << existing->config.cameraName
                                << "] and [" << stream->config.cameraName << "] share destination "
                                << stream->config.udpHost << ':' << stream->config.udpPort << std::endl;
                     }
@@ -241,7 +270,7 @@ void GstPlaneCameraSystem::DiscoverStreams(const gz::sim::EntityComponentManager
 
 
             std::fprintf(stderr,
-                "[GstPlaneCameraSystem] discovered camera entity %llu [%s] -> %s:%d @ %u FPS (%s)\n",
+                "[GstRealisticCameraSystem] discovered camera entity %llu [%s] -> %s:%d @ %u FPS (%s)\n",
                 static_cast<unsigned long long>(_entity), _nameComp->Data().c_str(),
                 stream->config.udpHost.c_str(), stream->config.udpPort,
                 stream->config.rate, stream->config.useCuda ? "NVENC requested" : "x264");
@@ -251,7 +280,7 @@ void GstPlaneCameraSystem::DiscoverStreams(const gz::sim::EntityComponentManager
 }
 
 //////////////////////////////////////////////////
-void GstPlaneCameraSystem::RemoveStreams(const gz::sim::EntityComponentManager &_ecm)
+void GstRealisticCameraSystem::RemoveStreams(const gz::sim::EntityComponentManager &_ecm)
 {
     StreamList removedStreams;
 
@@ -271,7 +300,7 @@ void GstPlaneCameraSystem::RemoveStreams(const gz::sim::EntityComponentManager &
                     }
 
                     _stream->removed.store(true, std::memory_order_release);
-                    _stream->frameRequested.store(false, std::memory_order_release);
+                    _stream->requestNs.store(StreamState::NoFrame, std::memory_order_release);
                     removedStreams.emplace_back(_stream);
                     return true;
                 });
@@ -282,7 +311,7 @@ void GstPlaneCameraSystem::RemoveStreams(const gz::sim::EntityComponentManager &
 
     for (auto &stream : removedStreams) {
         stream->pipeline->Stop();
-        std::fprintf(stderr, "[GstPlaneCameraSystem] removed camera entity %llu [%s]\n",
+        std::fprintf(stderr, "[GstRealisticCameraSystem] removed camera entity %llu [%s]\n",
             static_cast<unsigned long long>(stream->entity), stream->config.cameraName.c_str());
     }
 
@@ -294,14 +323,14 @@ void GstPlaneCameraSystem::RemoveStreams(const gz::sim::EntityComponentManager &
 }
 
 //////////////////////////////////////////////////
-GstPlaneCameraSystem::StreamList GstPlaneCameraSystem::StreamSnapshot()
+GstRealisticCameraSystem::StreamList GstRealisticCameraSystem::StreamSnapshot()
 {
     std::lock_guard<std::mutex> lock(_streamsMutex);
     return _streams;
 }
 
 //////////////////////////////////////////////////
-void GstPlaneCameraSystem::ReleaseRetiredStreamsOnRenderThread()
+void GstRealisticCameraSystem::ReleaseRetiredStreamsOnRenderThread()
 {
     StreamList retired;
     {
@@ -315,7 +344,7 @@ void GstPlaneCameraSystem::ReleaseRetiredStreamsOnRenderThread()
 }
 
 //////////////////////////////////////////////////
-void GstPlaneCameraSystem::PostUpdate(const gz::sim::UpdateInfo &_info,
+void GstRealisticCameraSystem::PostUpdate(const gz::sim::UpdateInfo &_info,
                  const gz::sim::EntityComponentManager &_ecm)
 {
     if (!_activeWorldInstance || _shuttingDown.load(std::memory_order_acquire)) {
@@ -334,7 +363,7 @@ void GstPlaneCameraSystem::PostUpdate(const gz::sim::UpdateInfo &_info,
 }
 
 //////////////////////////////////////////////////
-void GstPlaneCameraSystem::ScheduleRender(const gz::sim::UpdateInfo &_info,
+void GstRealisticCameraSystem::ScheduleRender(const gz::sim::UpdateInfo &_info,
                       const StreamList &_streams)
 {
     for (const auto &stream : _streams) {
@@ -353,7 +382,9 @@ void GstPlaneCameraSystem::ScheduleRender(const gz::sim::UpdateInfo &_info,
         stream->lastSimTime = _info.simTime;
 
         if (_info.simTime >= stream->nextFrameTime) {
-            stream->frameRequested.store(true, std::memory_order_release);
+            stream->requestNs.store(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(_info.simTime).count(),
+                std::memory_order_release);
 
             const auto overdue = _info.simTime - stream->nextFrameTime;
             const auto periodsToAdvance = overdue / period + 1;
@@ -364,7 +395,7 @@ void GstPlaneCameraSystem::ScheduleRender(const gz::sim::UpdateInfo &_info,
 }
 
 //////////////////////////////////////////////////
-void GstPlaneCameraSystem::OnRender()
+void GstRealisticCameraSystem::OnRender()
 {
     std::lock_guard<std::mutex> renderLock(_renderExecutionMutex);
 
@@ -380,17 +411,19 @@ void GstPlaneCameraSystem::OnRender()
 
     static std::atomic<bool> renderCallbackReported{false};
     if (!renderCallbackReported.exchange(true, std::memory_order_acq_rel)) {
-        std::cerr << "[GstPlaneCameraSystem] events::Render callback reached" << std::endl;
+        std::cerr << "[GstRealisticCameraSystem] events::Render callback reached" << std::endl;
     }
 
     StreamList dueStreams;
     dueStreams.reserve(streams.size());
 
     for (auto &stream : streams) {
-        if (stream->removed.load(std::memory_order_acquire)
-            || !stream->frameRequested.exchange(false, std::memory_order_acq_rel)) {
+        const auto requested = stream->requestNs.exchange(StreamState::NoFrame,
+                                                         std::memory_order_acq_rel);
+        if (stream->removed.load(std::memory_order_acquire) || requested == StreamState::NoFrame) {
             continue;
         }
+        stream->captureTime = std::chrono::nanoseconds(requested);
 
         if (!FindExistingCamera(*stream)) {
             continue;
@@ -401,7 +434,7 @@ void GstPlaneCameraSystem::OnRender()
 
     for (auto &stream : dueStreams) {
         if (!stream->renderCallReported) {
-            std::cerr << "[GstPlaneCameraSystem] first grouped Render/PostRender/Copy ["
+            std::cerr << "[GstRealisticCameraSystem] first grouped Render/PostRender/Copy ["
                   << stream->config.cameraName << "]" << std::endl;
             stream->renderCallReported = true;
         }
@@ -418,7 +451,7 @@ void GstPlaneCameraSystem::OnRender()
 }
 
 //////////////////////////////////////////////////
-bool GstPlaneCameraSystem::FindScene()
+bool GstRealisticCameraSystem::FindScene()
 {
     if (_scene && _scene->IsInitialized() && _scene->RootVisual()) {
         return true;
@@ -437,7 +470,7 @@ bool GstPlaneCameraSystem::FindScene()
             auto scene = engine->SceneByIndex(i);
             if (scene && scene->IsInitialized() && scene->RootVisual()) {
                 _scene = scene;
-                std::cerr << "[GstPlaneCameraSystem] using rendering scene ["
+                std::cerr << "[GstRealisticCameraSystem] using rendering scene ["
                       << _scene->Name() << "] engine [" << engineName << ']'
                       << std::endl;
                 return true;
@@ -449,7 +482,7 @@ bool GstPlaneCameraSystem::FindScene()
 }
 
 //////////////////////////////////////////////////
-bool GstPlaneCameraSystem::FindExistingCamera(StreamState &_stream)
+bool GstRealisticCameraSystem::FindExistingCamera(StreamState &_stream)
 {
     if (_stream.camera) {
         return true;
@@ -473,7 +506,7 @@ bool GstPlaneCameraSystem::FindExistingCamera(StreamState &_stream)
 
     if (!sensor) {
         if (!_stream.cameraMissingReported) {
-            std::cerr << "[GstPlaneCameraSystem] built-in rendering camera ["
+            std::cerr << "[GstRealisticCameraSystem] built-in rendering camera ["
                   << _stream.config.cameraName << "] not available yet" << std::endl;
             _stream.cameraMissingReported = true;
         }
@@ -482,7 +515,7 @@ bool GstPlaneCameraSystem::FindExistingCamera(StreamState &_stream)
 
     auto camera = std::dynamic_pointer_cast<gz::rendering::Camera>(sensor);
     if (!camera) {
-        gzerr << "GstPlaneCameraSystem: rendering sensor [" << sensor->Name()
+        gzerr << "GstRealisticCameraSystem: rendering sensor [" << sensor->Name()
               << "] is not a camera" << std::endl;
         return false;
     }
@@ -491,7 +524,7 @@ bool GstPlaneCameraSystem::FindExistingCamera(StreamState &_stream)
     _stream.image = camera->CreateImage();
     _stream.cameraMissingReported = false;
 
-    std::cerr << "[GstPlaneCameraSystem] attached DIRECTLY to Gazebo rendering camera ["
+    std::cerr << "[GstRealisticCameraSystem] attached DIRECTLY to Gazebo rendering camera ["
           << camera->Name() << "] " << camera->ImageWidth() << 'x'
           << camera->ImageHeight()
           << " (no gz.msgs.Image subscription)" << std::endl;
@@ -499,7 +532,7 @@ bool GstPlaneCameraSystem::FindExistingCamera(StreamState &_stream)
 }
 
 //////////////////////////////////////////////////
-void GstPlaneCameraSystem::CopyCameraFrame(StreamState &_stream)
+void GstRealisticCameraSystem::CopyCameraFrame(StreamState &_stream)
 {
     if (!_stream.camera) {
         return;
@@ -507,7 +540,7 @@ void GstPlaneCameraSystem::CopyCameraFrame(StreamState &_stream)
 
     if (_stream.camera->ImageFormat() != gz::rendering::PF_R8G8B8) {
         if (!_stream.formatWarningReported) {
-            gzwarn << "GstPlaneCameraSystem: camera [" << _stream.config.cameraName
+            gzwarn << "GstRealisticCameraSystem: camera [" << _stream.config.cameraName
                    << "] requires R8G8B8; unsupported rendering format "
                    << gz::rendering::PixelUtil::Name(_stream.camera->ImageFormat()) << std::endl;
             _stream.formatWarningReported = true;
@@ -525,7 +558,7 @@ void GstPlaneCameraSystem::CopyCameraFrame(StreamState &_stream)
     const void *data = _stream.image.Data();
     if (!data) {
         if (!_stream.formatWarningReported) {
-            gzwarn << "GstPlaneCameraSystem: Camera::Copy returned no data for ["
+            gzwarn << "GstRealisticCameraSystem: Camera::Copy returned no data for ["
                    << _stream.config.cameraName << ']' << std::endl;
             _stream.formatWarningReported = true;
         }
@@ -539,7 +572,7 @@ void GstPlaneCameraSystem::CopyCameraFrame(StreamState &_stream)
 
     if (_stream.image.MemorySize() < expectedBytes) {
         if (!_stream.formatWarningReported) {
-            gzwarn << "GstPlaneCameraSystem: Camera::Copy returned an undersized image for ["
+            gzwarn << "GstRealisticCameraSystem: Camera::Copy returned an undersized image for ["
                    << _stream.config.cameraName << "]: " << _stream.image.MemorySize()
                    << " bytes, expected at least " << expectedBytes << std::endl;
             _stream.formatWarningReported = true;
@@ -550,32 +583,71 @@ void GstPlaneCameraSystem::CopyCameraFrame(StreamState &_stream)
     if (_stream.image.Format() != gz::rendering::PF_R8G8B8 || depth != 3u) { return; }
     // SubmitFrame copies synchronously into GstBuffer-owned storage. Neither
     // the worker nor GStreamer retains this rendering image's data pointer.
-    const gst_plane_camera::FrameView frame{data, _stream.image.MemorySize(),
+    gst_plane_camera::FrameView frame{data, _stream.image.MemorySize(),
         width, height, depth, gst_plane_camera::PixelFormat::RGB8, std::nullopt};
+    frame.capture.simTime = _stream.captureTime;
+    const auto &fx = _stream.config.effects;
+    const bool wet = fx.rainDrops > 0 || fx.rainRateMmH > 0;
+    if (fx.enabled && (fx.exposureMs > 0 || fx.rollingShutterMs > 0 || wet)) {
+        const auto pose = _stream.camera->WorldPose();
+        const auto &rotation = pose.Rot();
+        const double hfov = _stream.camera->HFOV().Radian();
+        if (hfov > 0.01 && hfov < 3.14)
+            frame.capture.focalPx = width / (2 * std::tan(0.5 * hfov));
+        double forwardSpeed = 0;
+        const double dt = std::chrono::duration<double>(
+            _stream.captureTime - _stream.previousTime).count();
+        // Ignore the first frame, clock resets, large gaps and pose teleports.
+        if (_stream.havePose && dt > 0 && dt <= 2.5 / _stream.config.rate) {
+            const auto turn = (_stream.previousRotation.Inverse() * rotation).Euler();
+            if (turn.Length() < 0.5 && frame.capture.focalPx > 0) {
+                // Gazebo camera looks along +X, with +Y left and +Z up.
+                const double focal = frame.capture.focalPx;
+                frame.capture.horizontalPxPerSec = focal * turn.Z() / dt;
+                frame.capture.verticalPxPerSec = -focal * turn.Y() / dt;
+                frame.capture.rollRadPerSec = -turn.X() / dt;
+            }
+            const auto velocity = (pose.Pos() - _stream.previousPosition) / dt;
+            if (velocity.Length() < 200)
+                forwardSpeed = rotation.RotateVectorReverse(velocity).X();
+        }
+        if (wet) {
+            const auto gravity = rotation.RotateVectorReverse(_gravity);
+            frame.capture.gravityRight = -gravity.Y();
+            frame.capture.gravityDown = -gravity.Z();
+            // Still air, falling along gravity. Back-facing glass collects no rain.
+            frame.capture.closingSpeed = forwardSpeed -
+                gst_plane_camera::RainFallSpeed * gravity.Normalized().X();
+        }
+        _stream.previousPosition = pose.Pos();
+        _stream.previousRotation = rotation;
+        _stream.previousTime = _stream.captureTime;
+        _stream.havePose = true;
+    }
     if (_stream.pipeline->SubmitFrame(frame) && !_stream.rawFrameReported) {
-        std::fprintf(stderr, "[GstPlaneCameraSystem] copied camera frame [%s] %ux%u source=[Camera::Copy R8G8B8]\n",
+        std::fprintf(stderr, "[GstRealisticCameraSystem] copied camera frame [%s] %ux%u source=[Camera::Copy R8G8B8]\n",
             _stream.config.cameraName.c_str(), width, height);
         _stream.rawFrameReported = true;
     }
 }
 
 //////////////////////////////////////////////////
-void GstPlaneCameraSystem::OnRenderTeardown()
+void GstRealisticCameraSystem::OnRenderTeardown()
 {
     _shuttingDown.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> renderLock(_renderExecutionMutex);
     ReleaseRetiredStreamsOnRenderThread();
     for (auto &stream : StreamSnapshot()) {
-        stream->frameRequested.store(false, std::memory_order_release);
+        stream->requestNs.store(StreamState::NoFrame, std::memory_order_release);
         stream->camera.reset();
         stream->pipeline->Stop();
     }
     _scene.reset();
 }
 
-GZ_ADD_PLUGIN(GstPlaneCameraSystem,
+GZ_ADD_PLUGIN(GstRealisticCameraSystem,
               gz::sim::System,
-              GstPlaneCameraSystem::ISystemConfigure,
-              GstPlaneCameraSystem::ISystemPostUpdate)
+              GstRealisticCameraSystem::ISystemConfigure,
+              GstRealisticCameraSystem::ISystemPostUpdate)
 
-GZ_ADD_PLUGIN_ALIAS(GstPlaneCameraSystem, "custom::GstPlaneCameraSystem")
+GZ_ADD_PLUGIN_ALIAS(GstRealisticCameraSystem, "custom::GstRealisticCameraSystem")
