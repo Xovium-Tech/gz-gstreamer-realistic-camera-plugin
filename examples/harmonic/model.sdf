@@ -14,7 +14,7 @@
           <image><width>320</width><height>240</height><format>R8G8B8</format></image>
           <clip><near>0.05</near><far>100</far></clip>
         </camera>
-        <plugin filename="libGstPlaneCameraSystem.so" name="custom::GstPlaneCameraSystem">
+        <plugin filename="libGstRealisticCameraSystem.so" name="custom::GstRealisticCameraSystem">
           <camera_name>camera_front</camera_name>
           <udp_host>127.0.0.1</udp_host>
           <udp_port>5606</udp_port>
@@ -34,7 +34,7 @@
           <image><width>320</width><height>240</height><format>R8G8B8</format></image>
           <clip><near>0.05</near><far>100</far></clip>
         </camera>
-        <plugin filename="libGstPlaneCameraSystem.so" name="custom::GstPlaneCameraSystem">
+        <plugin filename="libGstRealisticCameraSystem.so" name="custom::GstRealisticCameraSystem">
           <camera_name>camera_down</camera_name>
           <udp_host>127.0.0.1</udp_host>
           <udp_port>5604</udp_port>

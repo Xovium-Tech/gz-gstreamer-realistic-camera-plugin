@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(GstPlaneCameraSystem VERSION 0.3.1 LANGUAGES CXX)
+project(GstRealisticCameraSystem VERSION 0.4.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 # Release archives omit developer tests but build with the same default command.
@@ -36,16 +36,16 @@ target_link_libraries(gst_plane_camera_core PUBLIC
 set_target_properties(gst_plane_camera_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(GST_PLANE_CAMERA_BUILD_PLUGIN)
-  add_library(GstPlaneCameraSystem SHARED
-    src/adapters/gzsim/GstPlaneCameraSystem.cc)
-  target_link_libraries(GstPlaneCameraSystem PRIVATE gst_plane_camera_core)
-  gst_plane_camera_configure_backend(GstPlaneCameraSystem)
-  set_target_properties(GstPlaneCameraSystem PROPERTIES
-    OUTPUT_NAME GstPlaneCameraSystem POSITION_INDEPENDENT_CODE ON)
+  add_library(GstRealisticCameraSystem SHARED
+    src/adapters/gzsim/GstRealisticCameraSystem.cc)
+  target_link_libraries(GstRealisticCameraSystem PRIVATE gst_plane_camera_core)
+  gst_plane_camera_configure_backend(GstRealisticCameraSystem)
+  set_target_properties(GstRealisticCameraSystem PROPERTIES
+    OUTPUT_NAME GstRealisticCameraSystem POSITION_INDEPENDENT_CODE ON)
 
   set(GST_PLANE_CAMERA_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}" CACHE PATH
-    "Install directory for libGstPlaneCameraSystem.so")
-  install(TARGETS GstPlaneCameraSystem
+    "Install directory for libGstRealisticCameraSystem.so")
+  install(TARGETS GstRealisticCameraSystem
     LIBRARY DESTINATION "${GST_PLANE_CAMERA_INSTALL_DIR}")
 endif()
 
@@ -60,11 +60,11 @@ if(BUILD_TESTING)
   if(GST_PLANE_CAMERA_BUILD_PLUGIN AND UNIX)
     add_test(NAME plugin.linkage
       COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke/check_linkage.sh"
-        "${GZ_DISTRO}" "$<TARGET_FILE:GstPlaneCameraSystem>")
+        "${GZ_DISTRO}" "$<TARGET_FILE:GstRealisticCameraSystem>")
     if(GST_PLANE_CAMERA_RUNTIME_TESTS)
       add_test(NAME plugin.runtime
         COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke/run.sh"
-          "${GZ_DISTRO}" "$<TARGET_FILE_DIR:GstPlaneCameraSystem>")
+          "${GZ_DISTRO}" "$<TARGET_FILE_DIR:GstRealisticCameraSystem>")
       set_tests_properties(plugin.runtime PROPERTIES
         SKIP_RETURN_CODE 77 TIMEOUT 90 LABELS "runtime")
     endif()

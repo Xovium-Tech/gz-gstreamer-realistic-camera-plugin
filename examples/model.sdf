@@ -97,7 +97,7 @@
         <always_on>1</always_on>
         <update_rate>30</update_rate>
         <visualize>false</visualize>
-        <plugin filename="libGstPlaneCameraSystem.so" name="custom::GstPlaneCameraSystem">
+        <plugin filename="libGstRealisticCameraSystem.so" name="custom::GstRealisticCameraSystem">
           <camera_name>camera_front</camera_name>
           <udp_host>127.0.0.1</udp_host>
           <udp_port>5606</udp_port>
@@ -124,7 +124,7 @@
         <always_on>1</always_on>
         <update_rate>30</update_rate>
         <visualize>false</visualize>
-        <plugin filename="libGstPlaneCameraSystem.so" name="custom::GstPlaneCameraSystem">
+        <plugin filename="libGstRealisticCameraSystem.so" name="custom::GstRealisticCameraSystem">
           <camera_name>camera_down</camera_name>
           <udp_host>127.0.0.1</udp_host>
           <udp_port>5604</udp_port>

@@ -64,7 +64,7 @@ def main():
                     return all(logs.count(f"APP_SRC_FIRST_FRAME [{name}]") >= count for name in camera_names)
 
                 def service(name, request_type, request):
-                    result = subprocess.run(["gz", "service", "-s", f"/world/{world_name}/{name}",
+                    result = subprocess.run(["gz", "service", "--force-version", "13" if major == "8" else "15", "-s", f"/world/{world_name}/{name}",
                                              "--reqtype", request_type, "--reptype", "gz.msgs.Boolean",
                                              "--timeout", "10000", "--req", request],
                                             env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

@@ -10,12 +10,12 @@ case "$distro" in
   *) echo "Unsupported distribution: $distro" >&2; exit 1 ;;
 esac
 bash "$source_dir/tests/smoke/check_linkage.sh" "$distro" \
-  "$build_dir/libGstPlaneCameraSystem.so"
+  "$build_dir/libGstRealisticCameraSystem.so"
 command -v gz >/dev/null
 command -v timeout >/dev/null
 log_file="$build_dir/runtime-smoke.log"
 export GZ_SIM_SYSTEM_PLUGIN_PATH="$build_dir${GZ_SIM_SYSTEM_PLUGIN_PATH:+:$GZ_SIM_SYSTEM_PLUGIN_PATH}"
-export GZ_PARTITION="gst-plane-smoke-${distro}-$$"
+export GZ_PARTITION="gst-realistic-smoke-${distro}-$$"
 export GZ_IP=127.0.0.1
 export GZ_HOMEDIR="$build_dir/runtime-home"
 mkdir -p "$GZ_HOMEDIR"
@@ -34,12 +34,12 @@ timeout --signal=INT --kill-after=10s 45s \
 cat "$log_file"
 
 # Loader/ABI failures always fail, even if rendering also failed later.
-if grep -Eq 'SystemLoader[.]cc|Failed to load system plugin|Failed to load plugin|Failed to find plugin|Error while loading the library|Found no render engine plugins|could not (find|load).*GstPlaneCamera|undefined symbol|symbol lookup error|error while loading shared libraries' "$log_file"; then
+if grep -Eq 'SystemLoader[.]cc|Failed to load system plugin|Failed to load plugin|Failed to find plugin|Error while loading the library|Found no render engine plugins|could not (find|load).*GstRealisticCamera|undefined symbol|symbol lookup error|error while loading shared libraries' "$log_file"; then
   echo 'FAIL: plugin/system loading error' >&2
   exit 1
 fi
 if ! grep -q 'active WORLD direct-rendering-camera streamer loaded' "$log_file"; then
-  echo 'FAIL: no evidence that GstPlaneCameraSystem loaded' >&2
+  echo 'FAIL: no evidence that GstRealisticCameraSystem loaded' >&2
   exit 1
 fi
 
