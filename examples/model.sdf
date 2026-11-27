@@ -101,6 +101,20 @@
           <camera_name>camera_front</camera_name>
           <udp_host>127.0.0.1</udp_host>
           <udp_port>5606</udp_port>
+          <effects_enabled>true</effects_enabled>
+          <blur_sigma_px>0.85</blur_sigma_px>
+          <exposure_ms>5</exposure_ms>
+          <rolling_shutter_ms>9</rolling_shutter_ms>
+          <shake_px>3.5</shake_px>
+          <shake_hz>1.8</shake_hz>
+          <vibration_px>1.4</vibration_px>
+          <vibration_hz>73</vibration_hz>
+          <rain_drops>42</rain_drops>
+          <rain_rate_mm_h>12</rain_rate_mm_h>
+          <rain_radius_mm>0.38</rain_radius_mm>
+          <cover_distance_mm>16</cover_distance_mm>
+          <aperture_mm>1.4</aperture_mm>
+          <effect_seed>37</effect_seed>
           <rate>30</rate>
           <use_cuda>false</use_cuda>
           <bitrate_kbps>16384</bitrate_kbps>
@@ -128,6 +142,7 @@
           <camera_name>camera_down</camera_name>
           <udp_host>127.0.0.1</udp_host>
           <udp_port>5604</udp_port>
+          <effects_enabled>false</effects_enabled>
           <rate>30</rate>
           <use_cuda>false</use_cuda>
           <bitrate_kbps>16384</bitrate_kbps>
