@@ -5,6 +5,10 @@
 
 Stream Gazebo cameras over RTP/H.264 with optical blur, exposure during camera turns, mount shake, vibration, rolling shutter and water on the lens cover. Each camera has independent settings. Gazebo's own image topic stays clean.
 
+[![Watch the decoded Jetty streams side by side](https://github.com/Xovium-Tech/gz-gstreamer-realistic-camera-plugin/raw/main/images/preview.gif)](https://github.com/Xovium-Tech/gz-gstreamer-realistic-camera-plugin/blob/main/images/approach.mp4)
+
+The [10-second recording](https://github.com/Xovium-Tech/gz-gstreamer-realistic-camera-plugin/blob/main/images/approach.mp4) compares two cameras mounted together in Gazebo Jetty. The left stream bypasses processing. The right starts with a wet cover and flies through rain at 12 mm/h with a 5 ms exposure.
+
 ## Supported versions
 
 | Target | Gazebo Sim | Rendering | Plugin | Tested OS |
