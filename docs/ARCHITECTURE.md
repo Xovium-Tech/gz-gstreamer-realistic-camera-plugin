@@ -1,104 +1,42 @@
-# Architecture
+# Camera and stream model
 
-`GstPlaneCameraSystem` uses one Gazebo Sim adapter and one simulator-independent
-GStreamer core. Harmonic and Jetty compile the same adapter source against their
-own library versions. Both export `custom::GstPlaneCameraSystem` from
-`libGstPlaneCameraSystem.so`; the resulting binaries are not ABI-compatible.
+Gazebo Harmonic and Jetty build a separate `libGstRealisticCameraSystem.so` from the same C++17 sources. The world instance owns discovery, capture scheduling and rendering callbacks. A sensor entry provides settings. The adapter also recognizes sensor entries from the [upstream camera](https://github.com/Xovium-Tech/gz-gstreamer-enhanced-camera-plugin).
 
-## Frame path
+## Frame ownership and timing
 
 ```text
-Gazebo rendering camera
-    │ Camera::Copy()
-    ▼
-Adapter-owned RGB image
-    │ StreamPipeline::SubmitFrame(FrameView)
-    ▼
-GStreamer-owned buffer → latest-frame slot → appsrc → queue
-    → videoconvert → I420 / NV12 → x264enc / nvh264enc → rtph264pay → udpsink
+Gazebo camera → Camera::Copy → packed RGB image
+     → SubmitFrame → one pending GstBuffer per camera
+     → worker → optical effects → appsrc → queue → videoconvert
+     → I420/x264 or NV12/NVENC → rtph264pay → udpsink
 ```
 
-There is no Gazebo Transport image subscriber in this path. The supported
-camera image format is `R8G8B8`; the adapter rejects other formats explicitly.
+`PostUpdate` schedules each camera by simulation time. A single atomic publishes the request with its time. The render callback performs grouped `Render` and `PostRender` calls, copies the RGB image and samples the camera pose. It projects world gravity into the camera frame, measures forward speed and estimates angular velocity from consecutive rotations. Time reversal, a long gap or a large pose jump invalidates the corresponding motion estimate.
 
-## Gazebo Sim adapter
+`SubmitFrame` copies the borrowed bytes into GStreamer-owned storage. Tightly packed row metadata accommodates camera widths that do not align to four bytes. When the latest frame replaces a pending frame, it replaces the motion sample too. Only the worker maps the buffer for processing. The clean bypass skips mapping. Camera effects run before either encoder. The plugin never changes the rendering camera or subscribes to an image topic.
 
-The world system discovers camera sensors containing a `GstPlaneCameraSystem`
-configuration block. It parses their SDF values into `StreamConfig` and creates
-an independent `StreamPipeline` for each camera. Sensor-level plugin instances
-remain inactive; the world instance owns discovery and streaming.
+Frame presentation timestamps follow the running GStreamer clock. Simulation time controls the effects, including pausing and replay. Each worker owns separate image scratch space, seed, water state and pipeline.
 
-`PostUpdate` discovers additions and removals and schedules capture using
-simulation time. Rendering-scene lookup, camera lookup, grouped `Render` /
-`PostRender` calls, and `Camera::Copy()` happen in the rendering callback.
-Simulation time controls capture cadence, while appsrc uses its running clock
-for default frame timestamps.
+## Exposure and motion
 
-The adapter handles cameras appearing after startup and rediscovers respawned
-cameras. Removal stops the affected stream and retires its camera reference on
-the render thread. A shared callback lifetime gate prevents an event callback
-from accessing a destroyed system. Render teardown releases active rendering
-references and stops stream workers.
+The Gaussian point spread approximates soft focus. The worker samples the current view at one to seven instants along a shutter interval, depending on estimated travel. The readout time shifts each row's exposure interval. Each sample combines the estimated angular velocity of the real rendering camera, two bands of smooth seeded mount shake and a motor oscillator with a second harmonic. Inverse mapping uses bilinear interpolation and replicated edge pixels. Motion across the exposure is averaged in RGB.
 
-The camera, event, and registration APIs used here compile unchanged on both
-supported Gazebo distributions. Package and imported-target differences are
-handled in `cmake/GazeboBackend.cmake`.
+This is a small-angle approximation to rotational optical flow. At rapid turns the model limits travel and sample count. It cannot infer depth, parallax or independently moving objects from one RGB frame.
 
-## Shared streaming core
+## Wet cover
 
-The core has no Gazebo or SDF includes, pointers, or link dependencies. Its API
-consists of configuration values, a borrowed `FrameView`, and a stream object.
+A plane perpendicular to the optical axis represents the protective window. The horizontal field of view and frame width give the focal length in pixels. With distance `d` from pupil to window, one pixel spans approximately `d / focal_px` millimetres on that plane. The simulated window extends by a pupil radius on each side.
 
-Each stream owns its destination, rate, bitrate, encoder choice, worker, pipeline,
-appsrc, bus, retry deadline, and NVENC failure state. GStreamer initialization is
-shared, but mutable pipeline state is per stream.
+**Water dynamics.** A seeded initial distribution supplies any residual wetting. The worker integrates at 60 simulation steps per second. It converts rainfall in mm/h into incoming volume using the window area and the ratio of normal closing speed to the assumed 5 m/s fall speed. Only positive closing speed adds water. No wind, shelter or evaporation is modeled. Deposits stick until the gravity load exceeds a contact-line threshold. Larger drops move down the projection of gravity, relax toward a terminal speed and leave smaller residual beads. Coalescence preserves volume at a fixed 50° contact angle. Excess spray above 512 active drops is discarded. The distribution, drag and retention constants are approximations.
 
-`SubmitFrame` validates dimensions, buffer size, channel count, and format, then
-copies the frame into a `GstBuffer` before returning. The rendering image can be
-reused immediately. RGB stride metadata describes tightly packed rows, including
-widths that do not align to GStreamer's default four-byte row boundary.
+Water state resets on camera recreation, backward time, a change in window dimensions or a jump of over two simulation seconds. A skipped frame within that bound advances the fixed steps with the latest measured pose and speed. Identical seeds reproduce the same initial conditions. Exact trajectories also depend on pose history.
 
-The pending slot keeps the latest frame when the worker falls behind. The worker
-passes the same owned buffer to appsrc without another full-frame copy. Queues
-are bounded for low latency. The core supplies frame duration from the configured
-rate and preserves appsrc's wall-clock timestamp behavior by default.
+**Optics.** The worker builds a bounded height field in window coordinates. It uses spherical caps for stationary beads and elongates moving ones. It refracts rays at the plane and at the water surface using Snell's law, with refractive index 1.333. The exit direction selects radiance from the current image. The visible scene bounds the lookup. Total internal reflection contributes no direct light. There are no drawn outlines, highlights or droplet textures.
 
-## Encoder recovery and shutdown
+An approximate linear-light conversion squares RGB values. For distant focus the worker integrates refracted radiance and fractional coverage across a circular pupil, then combines the result with unobstructed rays at full resolution. This approximation neglects secondary reflections, finite glass thickness and off-camera geometry. Its optical model follows the general treatment of refraction and defocus by [Hao et al.](https://openaccess.thecvf.com/content_ICCVW_2019/papers/PBDL/Hao_Learning_From_Synthetic_Photorealistic_Raindrop_for_Single_Image_Raindrop_Removal_ICCVW_2019_paper.pdf). It has no measured calibration for a specific lens.
 
-The pipeline converts RGB to I420 for x264 or NV12 for NVENC, encodes H.264,
-packetizes it as RTP, and sends it over UDP. NVIDIA encoding is discovered at
-runtime through GStreamer; CUDA libraries are not a compile-time requirement.
+## Recovery
 
-When requested NVENC is unavailable, cannot initialize, or reports a fatal
-runtime failure, the stream falls back to x264. That stream's NVENC failure
-state lasts for the lifetime of the stream instance.
+One pending frame and leaky GStreamer queues bound latency under load. A resolution change recreates the encoder. A failure during NVENC startup or encoding disables it for that stream and selects x264. The worker polls warnings, errors and EOS even during a pause. Fatal errors and EOS trigger a one-second retry delay. A subsequent frame restarts streaming.
 
-The worker polls the bus even while frames are not arriving. Fatal errors and
-EOS stop the pipeline and impose a one-second retry delay; a subsequent frame
-starts the replacement pipeline. A resolution change also rebuilds the pipeline.
-Other cameras retain their own pipelines and retry state.
-
-`Stop()` rejects further submissions, clears the pending buffer, joins the
-worker, and releases GStreamer resources. It is idempotent and may run
-concurrently with `SubmitFrame`; callers remain responsible for the stream
-object's lifetime.
-
-## Source layout
-
-```text
-cmake/GazeboBackend.cmake             distribution and imported-target selection
-include/gst_plane_camera/core/        StreamConfig, FrameView, StreamPipeline APIs
-src/core/                            shared configuration and streaming implementation
-include/gst_plane_camera/adapters/    Gazebo Sim adapter declarations
-src/adapters/gzsim/                   one world-system implementation
-examples/harmonic/                    standalone world, model, and server.config
-examples/jetty/                       equivalent Jetty examples
-tests/core/                          configuration and real GStreamer tests
-tests/cmake/                         distribution and cache selection tests
-tests/smoke/                         linkage and rendering smoke tests
-tests/integration/                   camera lifecycle and format tests
-```
-
-See [TESTING.md](TESTING.md) for test commands and the distinction between
-compile checks, runtime camera tests, and manual PX4 flight testing. Build,
-configuration, and PX4 integration instructions are in the [README](../README.md).
+Removal stops the worker and retires the rendering camera on the render thread. A callback lifetime gate protects render teardown. `Stop()` rejects new submissions, clears the pending buffer, joins the worker and releases GStreamer state. It can run concurrently with `SubmitFrame` while the object remains alive.
