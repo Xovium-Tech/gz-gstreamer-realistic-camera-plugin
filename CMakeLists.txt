@@ -14,25 +14,48 @@ gst_plane_camera_validate_backend()
 
 option(GST_PLANE_CAMERA_BUILD_PLUGIN "Build the selected Gazebo adapter" ON)
 option(GST_PLANE_CAMERA_RUNTIME_TESTS "Enable rendering-dependent simulator smoke tests" OFF)
+option(XOVIUM_EFFECTS_ONLY "Build the portable camera effects without Gazebo or GStreamer" OFF)
+
+find_package(OpenCV 4 REQUIRED COMPONENTS core imgproc)
+add_library(gst_plane_camera_effects STATIC
+  src/core/CameraEffects.cc
+  src/core/WetLens.cc
+  src/core/StreamConfig.cc)
+target_compile_features(gst_plane_camera_effects PUBLIC cxx_std_17)
+target_include_directories(gst_plane_camera_effects PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+target_link_libraries(gst_plane_camera_effects PRIVATE opencv_core opencv_imgproc)
+set_target_properties(gst_plane_camera_effects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(xovium_camera SHARED src/adapters/offline/Camera.cc)
+target_include_directories(xovium_camera PRIVATE src/core)
+target_link_libraries(xovium_camera PRIVATE gst_plane_camera_effects opencv_core)
+if(BUILD_TESTING)
+  add_executable(offline_camera_tests tests/core/OfflineCameraTests.cc)
+  target_include_directories(offline_camera_tests PRIVATE src/core)
+  target_link_libraries(offline_camera_tests PRIVATE xovium_camera gst_plane_camera_effects opencv_core)
+  add_test(NAME offline_camera COMMAND offline_camera_tests)
+endif()
+if(XOVIUM_EFFECTS_ONLY)
+  install(TARGETS xovium_camera LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+  install(FILES include/xovium/camera.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/xovium")
+  return()
+endif()
 
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
-find_package(OpenCV 4 REQUIRED COMPONENTS core imgproc)
 pkg_check_modules(GSTREAMER REQUIRED IMPORTED_TARGET
   gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0)
 
 # The streaming implementation has no Gazebo headers or link dependencies.
 # PIC permits this static core to be linked into the shared Gazebo plugin.
 add_library(gst_plane_camera_core STATIC
-  src/core/CameraEffects.cc
-  src/core/WetLens.cc
-  src/core/StreamConfig.cc
   src/core/StreamPipeline.cc)
 target_compile_features(gst_plane_camera_core PUBLIC cxx_std_17)
 target_include_directories(gst_plane_camera_core PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
 target_link_libraries(gst_plane_camera_core PUBLIC
-  PkgConfig::GSTREAMER Threads::Threads PRIVATE opencv_core opencv_imgproc)
+  PkgConfig::GSTREAMER Threads::Threads gst_plane_camera_effects PRIVATE opencv_core opencv_imgproc)
 set_target_properties(gst_plane_camera_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(GST_PLANE_CAMERA_BUILD_PLUGIN)
