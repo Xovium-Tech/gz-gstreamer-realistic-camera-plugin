@@ -32,6 +32,7 @@
 
 #include "gst_plane_camera/core/StreamPipeline.hh"
 #include "CameraEffects.hh"
+#include "RgbRecorder.hh"
 
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
@@ -250,10 +251,8 @@ struct StreamPipeline::Impl
     return true;
   }
 
-  void Stop()
+  void CloseInput()
   {
-    // Serializing join makes repeated/concurrent Stop calls deterministic.
-    std::lock_guard<std::mutex> stopLock(stopMutex);
     {
       std::lock_guard<std::mutex> lock(frameMutex);
       stopping = true;
@@ -263,20 +262,32 @@ struct StreamPipeline::Impl
       }
     }
     frameCv.notify_all();
+  }
+
+  void Stop()
+  {
+    // Serializing join makes repeated/concurrent Stop calls deterministic.
+    std::lock_guard<std::mutex> stopLock(stopMutex);
+    CloseInput();
     if (worker.joinable())
       worker.join();
   }
 
-  bool ApplyEffects(GstBuffer *buffer, const Capture &capture)
+  bool PrepareFrame(GstBuffer *buffer, unsigned frameWidth, unsigned frameHeight,
+                    const Capture &capture, RgbRecorder &recorder)
   {
-    if (!effects)
+    if (!effects && !recorder.Active())
       return true;
     GstMapInfo map = GST_MAP_INFO_INIT;
-    if (!gst_buffer_map(buffer, &map, GST_MAP_READWRITE))
+    if (!gst_buffer_map(buffer, &map, effects ? GST_MAP_READWRITE : GST_MAP_READ))
       return false;
     bool ok = true;
     try {
-      effects->Apply(cv::Mat(height, width, CV_8UC3, map.data), capture);
+      if (effects)
+        effects->Apply(cv::Mat(frameHeight, frameWidth, CV_8UC3, map.data), capture);
+      if (recorder.Active())
+        recorder.Record({map.data, map.size, frameWidth, frameHeight, 3,
+                         PixelFormat::RGB8, std::nullopt, capture});
     } catch (const std::exception &error) {
       if (!effectErrorReported)
         std::cerr << "GstRealisticCameraSystem: dropping frame for [" << config.cameraName
@@ -290,7 +301,8 @@ struct StreamPipeline::Impl
 
   void Run()
   {
-    for (;;) {
+    RgbRecorder recorder(config);
+    while (!recorder.LocalOnly() || recorder.Active()) {
       GstBuffer *buffer = nullptr;
       unsigned int frameWidth = 0;
       unsigned int frameHeight = 0;
@@ -312,14 +324,21 @@ struct StreamPipeline::Impl
       PollBus();
       if (!buffer)
         continue;
-      if (!StartPipeline(frameWidth, frameHeight)) {
+      // Capture can continue through encoder retries. In local-only mode no
+      // encoder, RTP payloader or UDP sink is ever created.
+      const bool streaming = !recorder.LocalOnly() && StartPipeline(frameWidth, frameHeight);
+      if (!streaming && !recorder.Active()) {
         gst_buffer_unref(buffer);
         continue;
       }
-      if (!ApplyEffects(buffer, capture)) {
+      if (!PrepareFrame(buffer, frameWidth, frameHeight, capture, recorder)) {
         gst_buffer_unref(buffer);
         std::lock_guard<std::mutex> statsLock(statsMutex);
         ++stats.droppedFrames;
+        continue;
+      }
+      if (!streaming) {
+        gst_buffer_unref(buffer);
         continue;
       }
       const GstFlowReturn result = gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
@@ -341,6 +360,8 @@ struct StreamPipeline::Impl
         HandleFailure(usingNvenc);
       }
     }
+    if (recorder.LocalOnly())
+      CloseInput();
     std::lock_guard<std::mutex> lock(pipelineMutex);
     StopPipeline();
   }

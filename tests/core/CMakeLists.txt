@@ -7,6 +7,12 @@ target_include_directories(camera_effects_tests PRIVATE "${PROJECT_SOURCE_DIR}/s
 target_link_libraries(camera_effects_tests PRIVATE gst_plane_camera_core opencv_core opencv_imgproc)
 add_test(NAME core_effects COMMAND camera_effects_tests)
 
+add_executable(rgb_capture_tests RgbCaptureTests.cc)
+target_include_directories(rgb_capture_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(rgb_capture_tests PRIVATE gst_plane_camera_core opencv_core opencv_imgproc)
+add_test(NAME core_rgb_capture COMMAND rgb_capture_tests)
+set_tests_properties(core_rgb_capture PROPERTIES TIMEOUT 30)
+
 add_executable(stream_pipeline_tests PipelineTests.cc)
 target_link_libraries(stream_pipeline_tests PRIVATE gst_plane_camera_core)
 add_test(NAME core_pipeline COMMAND stream_pipeline_tests)

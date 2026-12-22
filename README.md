@@ -117,6 +117,25 @@ python3 examples/airfield.py "$distro" > "build-$distro/airfield.sdf"
 gz sim --force-version "$major" -s -r "$PWD/build-$distro/airfield.sdf"
 ```
 
+### Record RGB8 for computer vision
+
+This checkout can save the worker's RGB8 pixels after the configured effects and before H.264. Recording is off by default. From a Harmonic build shell, run a short local capture of both airfield cameras. Stop Gazebo with Ctrl+C after both cameras report `RGB capture complete`.
+
+```bash
+run_dir=$(mktemp -d)
+echo "$run_dir"
+python3 examples/airfield.py harmonic --lighting dusk > "$run_dir/airfield.sdf"
+XOVIUM_RGB_DIR="$run_dir" XOVIUM_RGB_LIMIT=30 XOVIUM_RGB_ONLY=1 \
+  gz sim --force-version 8 -s -r "$run_dir/airfield.sdf"
+head -1 "$run_dir/wet-5606/frames.jsonl"
+```
+
+- `XOVIUM_RGB_DIR` selects an existing absolute directory. Each camera creates a fresh subdirectory, such as `wet-5606` or `clean-5604`. Existing streams are never overwritten or resumed. Use a fresh directory for each run.
+- `XOVIUM_RGB_LIMIT` accepts 1–1000 frames per camera and defaults to 30. At 960 × 540 the example needs about 89 MiB for two cameras.
+- `XOVIUM_RGB_ONLY=1` skips the encoder and UDP sink entirely, even after an error or the frame limit. Omit it to keep RTP alongside recording. Disk writes run on the camera worker. Slow storage can cause pending frames to be replaced, so match streams by capture time.
+
+Each UTF-8 line in `frames.jsonl` describes a completed frame. `sensor_id` is the camera name, `capture_ns` is the integer simulation time of its scheduled capture, and `rgb` names a sibling file with exactly `width × height × 3` bytes in row-major RGB order. Metadata records the configured UDP port, effects flag and focal length in pixels when available. Delivery time is unknown. RTP presentation timestamps keep their usual clock. A file error or a simulation clock rewind stops that recording and prints a diagnostic.
+
 ### PX4 and existing models
 
 In `src/modules/simulation/gz_bridge/server.config`, replace the previous camera streaming system with the following entry after Sensors. Start PX4 from the shell with the matching library path exported.

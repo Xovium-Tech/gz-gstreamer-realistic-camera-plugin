@@ -50,6 +50,7 @@ pkg_check_modules(GSTREAMER REQUIRED IMPORTED_TARGET
 # The streaming implementation has no Gazebo headers or link dependencies.
 # PIC permits this static core to be linked into the shared Gazebo plugin.
 add_library(gst_plane_camera_core STATIC
+  src/core/RgbRecorder.cc
   src/core/StreamPipeline.cc)
 target_compile_features(gst_plane_camera_core PUBLIC cxx_std_17)
 target_include_directories(gst_plane_camera_core PUBLIC

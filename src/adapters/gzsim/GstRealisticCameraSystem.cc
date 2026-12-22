@@ -586,14 +586,15 @@ void GstRealisticCameraSystem::CopyCameraFrame(StreamState &_stream)
     gst_plane_camera::FrameView frame{data, _stream.image.MemorySize(),
         width, height, depth, gst_plane_camera::PixelFormat::RGB8, std::nullopt};
     frame.capture.simTime = _stream.captureTime;
+    // Keep intrinsics on the clean reference too, for optical effects during replay.
+    const double hfov = _stream.camera->HFOV().Radian();
+    if (hfov > 0.01 && hfov < 3.14)
+        frame.capture.focalPx = width / (2 * std::tan(0.5 * hfov));
     const auto &fx = _stream.config.effects;
     const bool wet = fx.rainDrops > 0 || fx.rainRateMmH > 0;
     if (fx.enabled && (fx.exposureMs > 0 || fx.rollingShutterMs > 0 || wet)) {
         const auto pose = _stream.camera->WorldPose();
         const auto &rotation = pose.Rot();
-        const double hfov = _stream.camera->HFOV().Radian();
-        if (hfov > 0.01 && hfov < 3.14)
-            frame.capture.focalPx = width / (2 * std::tan(0.5 * hfov));
         double forwardSpeed = 0;
         const double dt = std::chrono::duration<double>(
             _stream.captureTime - _stream.previousTime).count();

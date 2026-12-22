@@ -13,7 +13,9 @@ Gazebo camera → Camera::Copy → packed RGB image
 
 `PostUpdate` schedules each camera by simulation time. A single atomic publishes the request with its time. The render callback performs grouped `Render` and `PostRender` calls, copies the RGB image and samples the camera pose. It projects world gravity into the camera frame, measures forward speed and estimates angular velocity from consecutive rotations. Time reversal, a long gap or a large pose jump invalidates the corresponding motion estimate.
 
-`SubmitFrame` copies the borrowed bytes into GStreamer-owned storage. Tightly packed row metadata accommodates camera widths that do not align to four bytes. When the latest frame replaces a pending frame, it replaces the motion sample too. Only the worker maps the buffer for processing. The clean bypass skips mapping. Camera effects run before either encoder. The plugin never changes the rendering camera or subscribes to an image topic.
+`SubmitFrame` copies the borrowed bytes into GStreamer-owned storage. Tightly packed row metadata accommodates camera widths that do not align to four bytes. When the latest frame replaces a pending frame, it replaces the motion sample too. Only the worker maps the buffer for processing. The clean bypass skips mapping unless local RGB capture is active. Camera effects run before either encoder. The plugin never changes the rendering camera or subscribes to an image topic.
+
+The optional [RGB recorder](../README.md#record-rgb8-for-computer-vision) reads that same mapped buffer after processing, before `appsrc` takes ownership. It appends each manifest line after closing the corresponding RGB file. A capture can succeed during an encoder retry, so the manifest records worker output independently of network delivery. In local-only mode the worker skips pipeline construction and closes its input after reaching the frame limit or encountering a recording error.
 
 Frame presentation timestamps follow the running GStreamer clock. Simulation time controls the effects, including pausing and replay. Each worker owns separate image scratch space, seed, water state and pipeline.
 

@@ -31,6 +31,7 @@ ffmpeg -r 30 -i build-jetty/clean.h264 -r 30 -i build-jetty/wet.h264 \
 | --- | --- |
 | `core_config` | Stream defaults, bounds, environment precedence and sensor rate |
 | `core_effects` | Blur and smear direction, row readout, motion timing, aperture, unlit frames, gravity, precipitation direction, skipping frames, seeds, clock rewind, resize and bypass |
+| `core_rgb_capture` | Local-only worker output, exact post-effects and bypass bytes, integer nanoseconds above 2⁵³, row packing, limits, clock rewind and overwrite protection. Runs without sockets, encoders or a GPU. |
 | `core_pipeline` | Real appsrc pixels, timestamps, strides, independent streams, packet headers, fallback, resolution changes, bus recovery and concurrent shutdown |
 | `core_nvenc` | Hardware encoder initialization and submission at 640×360. Skips if unavailable |
 | `cmake.backend_selection` | Distribution choice and rejection of a mixed CMake cache |
