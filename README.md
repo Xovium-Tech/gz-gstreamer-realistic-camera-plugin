@@ -117,6 +117,42 @@ python3 examples/airfield.py "$distro" > "build-$distro/airfield.sdf"
 gz sim --force-version "$major" -s -r "$PWD/build-$distro/airfield.sdf"
 ```
 
+### Repeat a flight at different light levels
+
+The Git checkout includes a fixed airfield with emissive approach and runway lights.
+Run the same motion and cameras with `--lighting day` (the default), `dusk` or
+`night`. These presets adjust ambient and directional light, sky and fog color
+in this example only. They are artistic lighting conditions. Real camera sensitivity,
+automatic exposure and astronomical illumination require a separate calibration.
+
+```bash
+run_dir=$(mktemp -d)
+python3 examples/airfield.py harmonic --lighting night --water-only > "$run_dir/night.sdf"
+```
+
+`--water-only` leaves rain on the wet camera and disables its additional defocus,
+mount shake, vibration and shutter effects. Compare frames at matching capture times.
+Keep the original settings by omitting the option. Use `--static` for a fixed rig.
+
+### Share the camera effects with other engines
+
+The same native effects used on the Gazebo worker can run on recorded RGB8
+images from other renderers. Only C++17, CMake and OpenCV 4 core/imgproc
+are required for this build from the repository root.
+
+```bash
+cmake -S . -B build-effects -DXOVIUM_EFFECTS_ONLY=ON
+cmake --build build-effects -j2
+ctest --test-dir build-effects --output-on-failure
+```
+
+Use `build-effects/libxovium_camera.so` with Xovium Installer's `tools/vision.py optics`
+or directly through [the C API](include/xovium/camera.h). Allocate one handle per stream.
+The offline layer supports independently selected Gaussian blur, mount shake and a
+seeded initial droplet pattern. It assumes a fixed cover, zero additional precipitation
+and no measured aircraft motion. Apply it to clean inputs. Avoid inadvertently
+combining recorded effects with a second optical treatment.
+
 ### Record RGB8 for computer vision
 
 This checkout can save the worker's RGB8 pixels after the configured effects and before H.264. Recording is off by default. From a Harmonic build shell, run a short local capture of both airfield cameras. Stop Gazebo with Ctrl+C after both cameras report `RGB capture complete`.

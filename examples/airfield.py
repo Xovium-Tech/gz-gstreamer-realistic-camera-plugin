@@ -7,6 +7,18 @@ import random
 import xml.etree.ElementTree as ET
 
 
+# Artistic lighting presets for this scene. Keep camera calibration and the
+# emissive runway markers fixed when varying the environmental illumination.
+LIGHTING = {
+    "day": ("0.62 0.67 0.76", "0.53 0.66 0.77", "0.6 0.45 -0.65",
+            "0.65 0.6 0.52", "0.16 0.17 0.2"),
+    "dusk": ("0.13 0.14 0.22", "0.42 0.22 0.17", "0.88 0.45 -0.12",
+             "0.43 0.19 0.075", "0.15 0.09 0.065"),
+    "night": ("0.012 0.019 0.04", "0.005 0.009 0.026", "-0.42 0.52 -0.73",
+              "0.035 0.052 0.09", "0.014 0.018 0.04"),
+}
+
+
 def paint(hex_rgb):
     return " ".join(f"{channel / 255:.4f}" for channel in bytes.fromhex(hex_rgb)) + " 1"
 
@@ -107,7 +119,11 @@ def main():
     parser.add_argument("distro", choices=("harmonic", "jetty"))
     parser.add_argument("--static", action="store_true", help="Hold position for signal comparisons")
     parser.add_argument("--nvenc", action="store_true", help="Request hardware encoding on the wet camera")
+    parser.add_argument("--lighting", choices=LIGHTING, default="day")
+    parser.add_argument("--water-only", action="store_true",
+                        help="Remove shake, blur and shutter effects for a paired water-only comparison")
     args = parser.parse_args()
+    ambient, sky, direction, diffuse, specular = LIGHTING[args.lighting]
     base = ET.parse(Path(__file__).parent / args.distro / "world.sdf")
     plugins = "".join(ET.tostring(p, encoding="unicode") for p in base.findall("world/plugin"))
     cameras = base.findall(".//sensor")
@@ -128,6 +144,9 @@ def main():
                        "vibration_px": 1.1, "blur_sigma_px": 0.62, "effect_seed": 13,
                        "use_cuda": str(args.nvenc).lower()}.items():
         wet.find(tag).text = str(value)
+    if args.water_only:
+        for tag in ("shake_px", "vibration_px", "blur_sigma_px", "exposure_ms", "rolling_shutter_ms"):
+            wet.find(tag).text = "0"
     sensors = "".join(ET.tostring(sensor, encoding="unicode") for sensor in cameras)
     motion = "<static>true</static>" if args.static else """
       <plugin filename="gz-sim-velocity-control-system" name="gz::sim::systems::VelocityControl">
@@ -137,13 +156,13 @@ def main():
   <world name="airfield">
     <physics name="physics" type="ode"><max_step_size>0.002</max_step_size><real_time_factor>1</real_time_factor></physics>
     <scene>
-      <ambient>0.62 0.67 0.76 1</ambient>
-      <background>0.53 0.66 0.77 1</background>
-      <fog><type>linear</type><color>0.53 0.66 0.77 1</color><start>45</start><end>610</end></fog>
+      <ambient>{ambient} 1</ambient>
+      <background>{sky} 1</background>
+      <fog><type>linear</type><color>{sky} 1</color><start>45</start><end>610</end></fog>
     </scene>
     <light name="sun" type="directional">
-      <cast_shadows>true</cast_shadows><direction>0.6 0.45 -0.65</direction>
-      <diffuse>0.65 0.6 0.52 1</diffuse><specular>0.16 0.17 0.2 1</specular>
+      <cast_shadows>true</cast_shadows><direction>{direction}</direction>
+      <diffuse>{diffuse} 1</diffuse><specular>{specular} 1</specular>
     </light>
     {plugins}
     <model name="runway"><static>true</static><link name="surface">{scenery()}
